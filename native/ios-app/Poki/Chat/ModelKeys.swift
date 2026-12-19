@@ -4,7 +4,9 @@ import PiSwiftAI
 /// The model providers the chat can use with the owner's own key or account (ESP-171 board "M Model").
 /// The wired ones run through pi (PiLoop); the others store their key and address for a later step.
 enum ModelProvider: String, CaseIterable, Identifiable, Sendable {
-    case anthropic, openai, chatgpt, deepseek, gemini, openrouter, custom
+    case anthropic, openai, chatgpt, deepseek, gemini, openrouter
+    case opencodeGo = "opencode-go"
+    case custom
     var id: String { rawValue }
 
     var name: String {
@@ -15,6 +17,7 @@ enum ModelProvider: String, CaseIterable, Identifiable, Sendable {
         case .deepseek: "DeepSeek"
         case .gemini: "Gemini"
         case .openrouter: "OpenRouter"
+        case .opencodeGo: "OpenCode Go"
         case .custom: AppLocalization.text(LocalizedStringResource("Custom Endpoint"))
         }
     }
@@ -28,6 +31,7 @@ enum ModelProvider: String, CaseIterable, Identifiable, Sendable {
         case .deepseek: "D"
         case .gemini: "G"
         case .openrouter: "R"
+        case .opencodeGo: "G"
         case .custom: "{ }"
         }
     }
@@ -40,6 +44,7 @@ enum ModelProvider: String, CaseIterable, Identifiable, Sendable {
         case .deepseek: 0x4D6BFE
         case .gemini: 0x4285F4
         case .openrouter: 0x6566F1
+        case .opencodeGo: 0x24334B
         case .custom: 0x8E8E93
         }
     }
@@ -54,6 +59,7 @@ enum ModelProvider: String, CaseIterable, Identifiable, Sendable {
         case .deepseek: "deepseek"
         case .gemini: "google"
         case .openrouter: "openrouter"
+        case .opencodeGo: "opencode-go"
         case .custom: "poki-custom"
         }
     }
@@ -72,6 +78,7 @@ enum ModelProvider: String, CaseIterable, Identifiable, Sendable {
         case .chatgpt: ""
         case .gemini: "AIza…"
         case .openrouter: "sk-or-…"
+        case .opencodeGo: "OpenCode Go API key"
         case .custom: AppLocalization.text(LocalizedStringResource("API key, if it needs one"))
         }
     }
@@ -125,6 +132,15 @@ enum ModelProvider: String, CaseIterable, Identifiable, Sendable {
             ChatModelChoice(id: "openai/gpt-6.1-sol", name: "GPT-6.1 Sol (OpenRouter)"),
             ChatModelChoice(id: "google/gemini-3.8-flash", name: "Gemini 3.8 Flash (OpenRouter)"),
         ]
+        // Models and native transports come from the pinned PiSwiftAI Go catalog.
+        // Other Go models in that catalog appear after Refresh Model List.
+        case .opencodeGo: [
+            ChatModelChoice(id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash (Go)"),
+            ChatModelChoice(id: "kimi-k3", name: "Kimi K3 (Go)"),
+            ChatModelChoice(id: "gpt-6-luna", name: "GPT-6 Luna (Go)"),
+            ChatModelChoice(id: "claude-haiku-5-5", name: "Claude Haiku 5.5 (Go)"),
+            ChatModelChoice(id: "glm-5.3-flash", name: "GLM-5.3 Flash (Go)"),
+        ]
         // Whatever model each of the owner's services serves (a local server, a company gateway), named
         // with its service once there is more than one.
         case .custom:
@@ -141,6 +157,7 @@ enum ModelProvider: String, CaseIterable, Identifiable, Sendable {
         case .deepseek: AppLocalization.text(LocalizedStringResource("Create a key at platform.deepseek.com, then paste it here."))
         case .gemini: AppLocalization.text(LocalizedStringResource("Create a key at aistudio.google.com, then paste it here. The free tier works right away (65k TPM; data may be used to improve Google products). Google AI Pro and Ultra plans include $10 to $100 in monthly API credits in AI Studio (activate billing with a $5 prepayment; paid-tier data is not used to train models)."))
         case .openrouter: AppLocalization.text(LocalizedStringResource("Create a key at openrouter.ai/keys, then paste it here."))
+        case .opencodeGo: AppLocalization.text(LocalizedStringResource("Use the API key from your OpenCode Console Go subscription. Models use the OpenCode inference API; availability depends on your plan."))
         case .custom: AppLocalization.text(LocalizedStringResource("Any server that speaks the OpenAI Responses API or chat completions API. Poki sends the key, if any, only to this service’s addresses."))
         default: ""
         }
@@ -247,6 +264,9 @@ enum ModelProvider: String, CaseIterable, Identifiable, Sendable {
             return Self.customModel(chosen.model, baseUrl: endpoint.normalized, api: endpoint.sent.piAPI,
                                     reasoning: provider.reasoning, piProvider: provider.piProvider)
         }
+        // Go's models must use their own native PiSwiftAI wire protocols
+        // (Completions, Responses, Anthropic or Gemini); never copy another model's transport.
+        if self == .opencodeGo { return getModel(provider: "opencode-go", modelId: id) }
         if let model = Self.knownModel(provider: piProvider, id: id) { return model }
         // OpenRouter serves thousands of models its catalog lacks, and a built-in model's setup (Anthropic
         // thinking on the Messages API) is rejected by many of them. Take the plain chat setup, and add

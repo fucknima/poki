@@ -14,6 +14,7 @@ enum ModelCatalog {
         case .deepseek: ["deepseek-flash"]
         case .gemini: ["gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.8-flash"]
         case .openrouter: ["anthropic/claude-sonnet-5.5", "google/gemini-3.8-flash"]
+        case .opencodeGo: ["deepseek-v4.1-flash", "kimi-k3"]
         case .custom: Set(provider.models(in: storage).map(\.id))
         }
     }
@@ -410,6 +411,8 @@ enum ModelCatalog {
         case .openai, .chatgpt: return lower.hasPrefix("gpt-") || lower.hasPrefix("o")
         case .anthropic: return lower.hasPrefix("claude")
         case .gemini: return lower.hasPrefix("gemini")
+        // Only expose models with native Go protocol metadata in the pinned SDK.
+        case .opencodeGo: return getModel(provider: "opencode-go", modelId: id) != nil
         default: return true
         }
     }
@@ -439,6 +442,11 @@ enum ModelCatalog {
         case .openrouter:
             request = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/models")!)
             if let key { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+        case .opencodeGo:
+            guard let key else { return nil }
+            request = URLRequest(url: URL(string: "https://opencode.ai/inference/go/v1/models")!)
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            request.setValue("Poki/0.5.5", forHTTPHeaderField: "User-Agent")
         case .custom:
             return try? customRequest(address: ModelKeys.customURL(in: storage), key: key)
         case .chatgpt:

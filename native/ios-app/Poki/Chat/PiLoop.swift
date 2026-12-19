@@ -80,7 +80,7 @@ final class PiLoop {
             true
         case .custom:
             URL(string: model.baseUrl)?.host?.lowercased() == "api.openai.com"
-        case .anthropic, .deepseek, .gemini, .openrouter:
+        case .anthropic, .deepseek, .gemini, .openrouter, .opencodeGo:
             false
         }
         guard eligibleProvider else { return original }
@@ -131,6 +131,23 @@ final class PiLoop {
         var merged = headers ?? [:]
         merged["x-session-id"] = sessionID
         return merged
+    }
+
+    /// Every Go turn and tool continuation shares one stable session-routing header.
+    /// Keep PiSwift's sessionId nil for Go: Responses must not receive OpenAI's
+    /// unrelated prompt_cache_key parameter.
+    nonisolated static func goSessionHeaders(
+        provider: ModelProvider, model: Model, sessionID: String,
+        headers: ProviderHeaders?
+    ) -> ProviderHeaders? {
+        guard provider == .opencodeGo else { return headers }
+        return openCodeSessionHeaders(model: model, sessionId: sessionID, headers: headers)
+    }
+
+    /// Go's Anthropic wire would otherwise use x-api-key; the Console API uses Bearer.
+    /// This builder is used per-request after re-reading the current Keychain credential.
+    nonisolated static func goModelAuth(apiKey: String) -> AgentModelAuth {
+        AgentModelAuth(apiKey: apiKey, headers: ["Authorization": "Bearer \(apiKey)"])
     }
 
     /// This many steps in a row with the same call and the same screen end the task as stuck.
@@ -282,7 +299,8 @@ final class PiLoop {
             // Its Chat Completions API does not document OpenAI's prompt_cache_key.
             // https://api-docs.deepseek.com/guides/kv_cache/
             return nil
-        case .anthropic, .gemini, .openrouter:
+        case .anthropic, .gemini, .openrouter, .opencodeGo:
+            // OpenCode requires x-opencode-session, not OpenAI prompt_cache_key.
             return nil
         }
     }
@@ -546,6 +564,11 @@ final class PiLoop {
                 var options = Self.routerFlashOptions(options, provider: provider, id: model.id)
                 options = Self.openAITerraOffOptions(options, provider: provider, model: model, thinkingLevel: effectiveThinkingLevel)
                 options.headers = Self.openRouterSessionHeaders(provider: provider, sessionID: sessionID, headers: options.headers)
+                if provider == .opencodeGo {
+                    options.headers = Self.goSessionHeaders(provider: provider, model: model, sessionID: sessionID, headers: options.headers)
+                    // Send the Go routing header without the OpenAI Responses cache JSON field.
+                    options.sessionId = nil
+                }
                 if let endpoint { options.httpClient = endpoint }
                 if provider == .custom {
                     // PiSwift uses sessionId for both OpenCode's routing header and
@@ -602,8 +625,15 @@ final class PiLoop {
                 return try streamSimple(model: model, context: Context(messages: messages), options: options)
             },
             sessionId: Self.sessionCacheKey(for: provider, model: model, sessionID: sessionID),
-            identity: provider == .custom ? Self.clientIdentity() : nil,
+            identity: provider == .custom || provider == .opencodeGo ? Self.clientIdentity() : nil,
             getApiKey: { _ in await ModelCredential.apiKey(for: provider, piProvider: model.provider) },
+            getModelAuth: { model in
+                guard provider == .opencodeGo else { return nil }
+                guard let key = await ModelCredential.apiKey(for: provider, piProvider: model.provider), !key.isEmpty else {
+                    return AgentModelAuth(error: "OpenCode Go API key is missing.")
+                }
+                return Self.goModelAuth(apiKey: key)
+            },
             toolExecution: .sequential,
             prepareToolResultMessage: { result in
                 grants.validated(result, revision: HistoryCapture.agentQueryRevision)

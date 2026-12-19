@@ -1,0 +1,56 @@
+name: Poki 0.5.5 OpenCode Go IPA
+on:
+  push:
+    branches: [build/opencode-go-0.5.5]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  ipa:
+    runs-on: xcode-27
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse modified Swift source and tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc -frontend -parse native/ios-app/Poki/Chat/ModelKeys.swift native/ios-app/Poki/Chat/ModelCatalog.swift native/ios-app/Poki/Chat/PiLoop.swift native/ios-app/Poki/Chat/PokiDetailsView.swift native/ios-app/PokiTests/OpenCodeGoProviderTests.swift
+      - name: Build unsigned 0.5.5 OpenCode Go IPA
+        uses: ./.github/actions/build-ipa
+        with:
+          version: '0.5.5'
+          build: '3200'
+          editions: external
+      - name: Verify and rename IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s out/Poki-external-unsigned.ipa
+          unzip -t out/Poki-external-unsigned.ipa | tail -1
+          mv out/Poki-external-unsigned.ipa out/Poki-external-0.5.5-Go-3200-unsigned.ipa
+          (cd out && shasum -a 256 Poki-external-0.5.5-Go-3200-unsigned.ipa > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Poki-0.5.5-OpenCodeGo
+          path: |
+            out/Poki-external-0.5.5-Go-3200-unsigned.ipa
+            out/Poki-signing.zip
+            out/SHA256SUMS
+          if-no-files-found: error
+      - name: Publish IPA to GitHub Releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG=go-0.5.5-build3200
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/Poki-external-0.5.5-Go-3200-unsigned.ipa out/Poki-signing.zip out/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" out/Poki-external-0.5.5-Go-3200-unsigned.ipa out/Poki-signing.zip out/SHA256SUMS \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Poki 0.5.5 with OpenCode Go (unsigned)" \
+              --notes "Poki v0.5.5 stable source b15a8a7 with native OpenCode Go support via pinned PiSwiftAI. Unsigned external iOS IPA: sign with your own iOS certificate before installation." \
+              --latest=false
+          fi
